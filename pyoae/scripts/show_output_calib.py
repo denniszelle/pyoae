@@ -10,11 +10,13 @@ Run the following command from the project root directory to start:
 
 Command-line arguments:
     --file: path to output-calibration file to be shown,
-      e.g., '251015-190856_out_calib.json'
+      e.g., '251015-190856_out_calib.json', or 'recent' to show
+      the most recent output calibration from the `measurements` folder
 
 """
 
 import argparse
+import os
 
 import matplotlib
 
@@ -35,6 +37,15 @@ def main(file: str = '') -> None:
     """Main function showing results from a multi-tone measurement."""
 
     logger.info('Display of multi-tone output calibration results.')
+
+    if file == 'recent':
+        calib_dir = os.path.join(os.getcwd(), 'measurements')
+        calib_id = files.find_recent_output_calib_id(calib_dir)
+        if calib_id is None:
+            logger.error('Stopping: No recent output calibration found.')
+            return
+        logger.info('Using most recent output calibration %s.', calib_id)
+        file = os.path.join(calib_dir, calib_id + '_out_calib.json')
 
     if file:
         logger.info('Loading output calibration from  %s.', file)
@@ -57,7 +68,10 @@ parser.add_argument(
     '--file',
     default=argparse.SUPPRESS,
     type=str,
-    help='Specify output calibration file.'
+    help=(
+        'Specify output calibration file, or "recent" to show '
+        'the most recent output calibration.'
+    )
 )
 
 

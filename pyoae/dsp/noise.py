@@ -16,6 +16,12 @@ NUM_NOISE_BINS_PER_SIDE = 5
 MIN_SNR = 10
 """Minimum signal-to-noise ratio in dB to accept a DPOAE."""
 
+MAINS_FREQ = 50.0
+"""Mains frequency in Hz. Its multiples are excluded from noise bins."""
+
+MAINS_EXCLUSION_MAX_FREQ = 2000.0
+"""Multiples of the mains frequency are excluded up to this frequency in Hz."""
+
 
 class PulseDpoaeNoiseOptions(TypedDict):
     """Typed dictionary with parameters for pDPOAE noise estimation."""
@@ -55,12 +61,30 @@ def default_pdpoae_noise_options(
     }
 
 
+def is_mains_bin(idx: int, df: float) -> bool:
+    """Return True if bin `idx` is the bin closest to a mains multiple.
+
+    Only multiples up to MAINS_EXCLUSION_MAX_FREQ are considered.
+    """
+    f = idx * df
+    if f > MAINS_EXCLUSION_MAX_FREQ:
+        return False
+    return abs(f - MAINS_FREQ * round(f / MAINS_FREQ)) < 0.5 * df
+
+
 def cdpoae_noise_bins(
     idx_signal: int,
     num_max_bins: int,
-    num_noise_bins: int = NUM_NOISE_BINS_PER_SIDE
+    num_noise_bins: int = NUM_NOISE_BINS_PER_SIDE,
+    df: float | None = None,
 ) -> npt.NDArray[np.int_]:
-    """Calculates the indices of noise bins for continuous signals."""
+    """Calculates the indices of noise bins for continuous signals.
+
+    Takes `num_noise_bins` bins on each side of the signal bin. If the
+    frequency resolution `df` (Hz) is given, bins at multiples of the mains
+    frequency up to MAINS_EXCLUSION_MAX_FREQ are skipped and replaced by the
+    next bin further out.
+    """
     if idx_signal < 0:
         err = f'Signal index {idx_signal} must be positive.'
         raise ValueError(err)
@@ -69,16 +93,18 @@ def cdpoae_noise_bins(
         err = f'Signal index {idx_signal} out of bounds ({num_max_bins}).'
         raise ValueError(err)
 
-    idx_left_start = idx_signal - num_noise_bins
-    idx_right_start = idx_signal + 1
-    idx_right_end = idx_right_start + num_noise_bins
+    def side_bins(step: int) -> list[int]:
+        bins = []
+        idx = idx_signal + step
+        while len(bins) < num_noise_bins and 0 <= idx < num_max_bins:
+            if df is None or not is_mains_bin(idx, df):
+                bins.append(idx)
+            idx += step
+        return bins
 
-    left_bin_idx = np.arange(max(0, idx_left_start), idx_signal)
-    right_bin_idx = np.arange(
-        min(num_max_bins, idx_right_start),
-        min(num_max_bins, idx_right_end)
-    )
-    noise_bins = np.concatenate([left_bin_idx, right_bin_idx])
+    left_bin_idx = side_bins(-1)[::-1]
+    right_bin_idx = side_bins(1)
+    noise_bins = np.array(left_bin_idx + right_bin_idx, dtype=np.int_)
     if noise_bins.size == 0:
         raise ValueError("No valid noise bins (signal too close to edges).")
     return noise_bins
@@ -157,7 +183,9 @@ def estimate_cdpoae_spectral_noise(
     # frequencies = np.fft.rfftfreq(num_samples, d=1/samplerate)
     # idx_signal = np.argmin(np.abs(frequencies - f_signal))
 
-    noise_bins = cdpoae_noise_bins(idx_signal, mag_rms.shape[0])
+    noise_bins = cdpoae_noise_bins(
+        idx_signal, mag_rms.shape[0], df=samplerate / num_samples
+    )
     return math.rms(mag_rms[noise_bins])
 
 

@@ -137,7 +137,11 @@ class ContDpoaeResult:
         """Returns the mean level of noise in dB SPL"""
         idx_dp = self.get_dp_idx()
         num_bins = len(self.dpoae_spectrum)
-        noise_bin_idx = noise.cdpoae_noise_bins(idx_dp, num_bins)
+        df = (
+            self.recording['samplerate']
+            / self.recording['num_block_samples']
+        )
+        noise_bin_idx = noise.cdpoae_noise_bins(idx_dp, num_bins, df=df)
         return float(np.mean(self.dpoae_spectrum[noise_bin_idx]))
 
     def plot_markers(
@@ -157,7 +161,9 @@ class ContDpoaeResult:
         idx_f1 = int(np.argmin(np.abs(frequencies - f1)))
         idx_f2 = int(np.argmin(np.abs(frequencies- f2)))
 
-        noise_bin_idx = noise.cdpoae_noise_bins(idx_dp, len(frequencies))
+        noise_bin_idx = noise.cdpoae_noise_bins(
+            idx_dp, len(frequencies), df=frequencies[1] - frequencies[0]
+        )
 
         noise_level = np.mean(self.dpoae_spectrum[noise_bin_idx])
         dp_level = self.dpoae_spectrum[idx_dp]

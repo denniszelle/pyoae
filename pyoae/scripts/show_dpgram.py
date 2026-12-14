@@ -5,6 +5,9 @@ plot all continuous DPOAE recordings in a specified directory:
 
     show_dpgram --d 'measurements'
 
+Recordings of different probes (input channels), e.g., of both ears
+measured simultaneously, are shown as separate curves.
+
 Command-line arguments:
     --d: path to directory with multiple result files to be shown
 
@@ -29,49 +32,88 @@ except ImportError:
 
 logger = pyoae_logger.get_pyoae_logger('PyOAE DPOAE Results')
 
+PROBE_COLORS = ([0.8, 0, 0], [0, 0.3, 0.8], [0, 0.55, 0], [0.6, 0, 0.6])
+"""Colors of the DP curves of different probes."""
+
+
+def input_channel(result: ContDpoaeResult) -> int | None:
+    """Input channel of a result, None for older files without it."""
+    in_ch = result.recording['in_ch']
+    # Loaded from the result file as a NumPy array.
+    return None if in_ch is None else int(np.asarray(in_ch).item())
+
+
+def group_by_probe(
+    results: list[ContDpoaeResult],
+) -> list[list[ContDpoaeResult]]:
+    """Groups DPOAE results by the input channel they were recorded on.
+
+    Results without input channel (older files) form one group.
+    """
+    groups: dict[int | None, list[ContDpoaeResult]] = {}
+    for result in results:
+        groups.setdefault(input_channel(result), []).append(result)
+    return list(groups.values())
+
+
+def probe_name(result: ContDpoaeResult) -> str:
+    """Name of the probe of a result, given by its output channels."""
+    out_ch = result.recording['out_ch']
+    if out_ch is not None:
+        # Unique channels in order; both primaries may share one channel.
+        channels = list(dict.fromkeys(int(ch) for ch in np.atleast_1d(out_ch)))
+        plural = 's' if len(channels) > 1 else ''
+        return f'Output channel{plural} {"/".join(map(str, channels))}'
+    return f'Input channel {input_channel(result)}'
+
 
 def show_dp_gram(results: list[ContDpoaeResult], label: str = '') -> None:
-    """Creates a DP gram from the list of DPOAE results."""
-    primary2_frequencies = []
-    dp_levels = []
-    noise_levels = []
-    primary2_levels = []
-    primary1_levels = []
+    """Creates a DP gram from the list of DPOAE results.
 
-    for result in results:
-        primary1_levels.append(result.recording['level1'])
-        primary2_levels.append(result.recording['level2'])
-        dp_levels.append(result.get_dpoae_level())
-        noise_levels.append(result.get_noise_level())
-        primary2_frequencies.append(result.recording['f2'])
+    Shows one figure per level L2. Results of different probes are drawn
+    as separate curves, each in its own color.
+    """
+    groups = group_by_probe(results)
+    several_probes = len(groups) > 1
 
-    # convert to NumPy array
-    dp_levels = np.array(dp_levels)
-    noise_levels = np.array(noise_levels)
-    primary1_levels = np.array(primary1_levels)
-    primary2_levels = np.array(primary2_levels)
-    primary2_frequencies = np.array(primary2_frequencies)
-
-    ul2 = np.unique(primary2_levels)
+    ul2 = np.unique([result.recording['level2'] for result in results])
     for l2 in ul2:
-        l2_idx = primary2_levels == l2
-        plt.plot(
-            primary2_frequencies[l2_idx]*1E-3,
-            dp_levels[l2_idx],
-            marker='.',
-            color=[0.8, 0 ,0],
-            markersize=3,
-            linewidth=0.5
-        )
-        plt.plot(
-            primary2_frequencies[l2_idx]*1E-3,
-            noise_levels[l2_idx],
-            '-',
-            marker='^',
-            markersize=2,
-            color='k',
-            linewidth=0.5
-        )
+        for i, group in enumerate(groups):
+            selected = sorted(
+                (r for r in group if r.recording['level2'] == l2),
+                key=lambda r: r.recording['f2'],
+            )
+            if not selected:
+                continue
+            primary2_frequencies = np.array(
+                [r.recording['f2'] for r in selected]
+            )
+            dp_levels = np.array([r.get_dpoae_level() for r in selected])
+            noise_levels = np.array([r.get_noise_level() for r in selected])
+            color = PROBE_COLORS[i % len(PROBE_COLORS)]
+            name = probe_name(selected[0]) if several_probes else None
+            plt.plot(
+                primary2_frequencies*1E-3,
+                dp_levels,
+                marker='.',
+                color=color,
+                markersize=3,
+                linewidth=0.5,
+                label=name,
+            )
+            plt.plot(
+                primary2_frequencies*1E-3,
+                noise_levels,
+                '-',
+                marker='^',
+                markersize=2,
+                color=color if several_probes else 'k',
+                linewidth=0.5,
+                alpha=0.5 if several_probes else 1.0,
+                label=f'{name}, noise' if name else None,
+            )
+        if several_probes:
+            plt.legend(fontsize=8)
         plt.xlabel('f2 (kHz)')
         plt.ylabel('L_DP (dB SPL)')
         plt.yticks(np.arange(-50, 70, 10), minor=True)
